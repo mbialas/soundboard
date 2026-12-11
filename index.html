@@ -541,14 +541,6 @@
       outline: none;
     }
 
-    .video-wrapper iframe {
-      width: 100%;
-      aspect-ratio: 16 / 9;
-      max-height: 70vh;
-      border: 0;
-      display: none;
-    }
-
     .video-loading {
       position: absolute;
       inset: 0;
@@ -617,7 +609,6 @@
       </div>
       <div class="video-wrapper">
         <video id="player-video" controls playsinline webkit-playsinline preload="auto"></video>
-        <iframe id="player-iframe" allow="autoplay; fullscreen" allowfullscreen></iframe>
         <div id="video-loading" class="video-loading" style="display: none;">Loading video...</div>
       </div>
     </div>
@@ -631,7 +622,7 @@
      * Add or edit clips in this array.
      * - id: Unique string identifier
      * - title: Display name on the card
-     * - file: Relative path/filename in the repo or a Google Drive share URL
+     * - file: Relative path/filename in the repo (spaces are handled automatically)
      * - type: Optional ('video' for video clips)
      * - icon: Emoji or symbol representing the clip
      * - color: Card accent theme ('orange', 'purple', 'teal', 'blue', 'rose', 'amber', 'indigo')
@@ -737,7 +728,7 @@
       {
         id: "12-days-of-christmas",
         title: "12 Days of Christmas",
-        file: "https://drive.google.com/file/d/1PcEVhSrUvVWhF588_1h6RlG0HVqYPGYb/view?usp=sharing",
+        file: "12 Days of Christmas.mp4",
         type: "video",
         icon: "🎄",
         color: "teal",
@@ -746,7 +737,7 @@
       {
         id: "keep-your-eye-on-the-ball",
         title: "Keep your eye on the ball",
-        file: "https://drive.google.com/file/d/1CBMtk-mC4ofdclsge8_PKieNpx7gof1V/view?usp=sharing",
+        file: "Keep Your Eye on the Ball.mp4",
         type: "video",
         icon: "⚽",
         color: "amber",
@@ -755,7 +746,7 @@
       {
         id: "silly-running",
         title: "Silly Running",
-        file: "https://drive.google.com/file/d/1i7JX-tdw6F9JNEEmLyD3YEVotB7xfpbW/view?usp=sharing",
+        file: "Running.mp4",
         type: "video",
         icon: "🏃",
         color: "indigo",
@@ -784,53 +775,9 @@
     const videoModalTitle = document.getElementById("video-modal-title");
     const videoModalClose = document.getElementById("video-modal-close");
     const playerVideo = document.getElementById("player-video");
-    const playerIframe = document.getElementById("player-iframe");
     const videoLoading = document.getElementById("video-loading");
 
     let activeVideoSoundId = null;
-    let activeVideoItem = null;
-    let videoCandidateIndex = 0;
-
-    /**
-     * Extract Google Drive file ID from a sharing/preview URL if applicable
-     */
-    function extractGoogleDriveFileId(url) {
-      if (!url) return null;
-      const match = url.match(/drive\.(?:usercontent\.)?google\.com\/(?:file\/d\/|open\?id=|uc\?[^#]*id=|download\?[^#]*id=)([a-zA-Z0-9_-]+)/);
-      return match ? match[1] : null;
-    }
-
-    /**
-     * Return ordered candidate playback URLs for a clip
-     */
-    function getMediaCandidates(item) {
-      const driveId = extractGoogleDriveFileId(item.file);
-      if (driveId) {
-        return [
-          `https://drive.usercontent.google.com/download?id=${driveId}&export=view`,
-          `https://drive.google.com/uc?export=view&id=${driveId}`
-        ];
-      }
-      if (/^https?:\/\//i.test(item.file)) {
-        return [item.file];
-      }
-      return [encodeURI(item.file)];
-    }
-
-    /**
-     * Resolve primary playback URL for local files, remote URLs, or Google Drive links
-     */
-    function resolveMediaUrl(item) {
-      return getMediaCandidates(item)[0];
-    }
-
-    /**
-     * Get embed preview URL for Google Drive fallback playback
-     */
-    function getGoogleDrivePreviewUrl(item) {
-      const driveId = item ? extractGoogleDriveFileId(item.file) : null;
-      return driveId ? `https://drive.google.com/file/d/${driveId}/preview` : null;
-    }
 
     /**
      * Helper to detect if an item is a video clip
@@ -848,8 +795,8 @@
       if (isVideoItem(sound)) return null;
 
       if (!state.audioInstances.has(sound.id)) {
-        // Use resolveMediaUrl to safely handle filenames with spaces/apostrophes or remote URLs
-        const audio = new Audio(resolveMediaUrl(sound));
+        // Use encodeURI to safely handle filenames with spaces/apostrophes
+        const audio = new Audio(encodeURI(sound.file));
         audio.preload = "metadata";
 
         // Listen for metadata to update duration if not already displayed
@@ -948,17 +895,10 @@
       stopAllSounds();
 
       activeVideoSoundId = sound.id;
-      activeVideoItem = sound;
-      videoCandidateIndex = 0;
       videoModalTitle.textContent = sound.title;
-
-      // Reset to native video player and show loading indicator
-      playerIframe.style.display = "none";
-      playerIframe.src = "";
-      playerVideo.style.display = "block";
       videoLoading.style.display = "flex";
 
-      playerVideo.src = resolveMediaUrl(sound);
+      playerVideo.src = encodeURI(sound.file);
       playerVideo.loop = state.loopingSounds.has(sound.id);
 
       videoModal.style.display = "flex";
@@ -988,13 +928,10 @@
         setCardPlayingState(activeVideoSoundId, false);
         activeVideoSoundId = null;
       }
-      activeVideoItem = null;
       videoLoading.style.display = "none";
       playerVideo.pause();
       playerVideo.removeAttribute("src");
       playerVideo.load();
-      playerIframe.style.display = "none";
-      playerIframe.src = "";
       videoModal.classList.remove("is-active");
       setTimeout(() => {
         if (!videoModal.classList.contains("is-active")) {
@@ -1124,29 +1061,9 @@
     });
 
     playerVideo.addEventListener("error", (e) => {
-      if (!activeVideoSoundId || !activeVideoItem) return;
-      console.warn("Video stream error, trying fallback:", e);
-
-      const candidates = getMediaCandidates(activeVideoItem);
-      if (videoCandidateIndex + 1 < candidates.length) {
-        videoCandidateIndex += 1;
-        playerVideo.src = candidates[videoCandidateIndex];
-        playerVideo.play().catch(() => {});
-        return;
-      }
-
+      if (!activeVideoSoundId) return;
+      console.error("Video error:", e);
       videoLoading.style.display = "none";
-
-      // Fall back to Google Drive embedded preview player if direct MP4 stream is blocked
-      const previewUrl = getGoogleDrivePreviewUrl(activeVideoItem);
-      if (previewUrl) {
-        playerVideo.style.display = "none";
-        playerIframe.src = previewUrl;
-        playerIframe.style.display = "block";
-        setCardPlayingState(activeVideoSoundId, true);
-        return;
-      }
-
       const durEl = document.getElementById(`dur-${activeVideoSoundId}`);
       if (durEl) durEl.textContent = "Error";
       closeVideoModal();
