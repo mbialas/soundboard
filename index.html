@@ -526,6 +526,7 @@
     .video-wrapper {
       position: relative;
       width: 100%;
+      min-height: 200px;
       background: #000;
       display: flex;
       align-items: center;
@@ -538,6 +539,26 @@
       display: block;
       object-fit: contain;
       outline: none;
+    }
+
+    .video-wrapper iframe {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      max-height: 70vh;
+      border: 0;
+      display: none;
+    }
+
+    .video-loading {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      font-size: 0.875rem;
+      pointer-events: none;
+      background: rgba(0, 0, 0, 0.45);
     }
   </style>
 </head>
@@ -557,7 +578,7 @@
           <div>
             <div style="display:flex; align-items:center; gap: 8px;">
               <h1 class="brand-title">Soundboard</h1>
-              <span id="sound-count-badge" class="brand-badge">8 clips</span>
+              <span id="sound-count-badge" class="brand-badge">15 clips</span>
             </div>
           </div>
         </div>
@@ -595,7 +616,9 @@
         </button>
       </div>
       <div class="video-wrapper">
-        <video id="player-video" playsinline webkit-playsinline preload="auto"></video>
+        <video id="player-video" controls playsinline webkit-playsinline preload="auto"></video>
+        <iframe id="player-iframe" allow="autoplay; fullscreen" allowfullscreen></iframe>
+        <div id="video-loading" class="video-loading" style="display: none;">Loading video...</div>
       </div>
     </div>
   </div>
@@ -603,14 +626,15 @@
   <script>
     /**
      * =========================================================================
-     * SOUND REGISTRY
+     * SOUND & VIDEO REGISTRY
      * =========================================================================
-     * Add or edit sounds in this array.
+     * Add or edit clips in this array.
      * - id: Unique string identifier
      * - title: Display name on the card
-     * - file: Relative path or filename in the repo (spaces are handled automatically)
-     * - icon: Emoji or symbol representing the sound
-     * - color: Card accent theme ('orange', 'purple', 'teal', 'blue', 'rose')
+     * - file: Relative path/filename in the repo or a Google Drive share URL
+     * - type: Optional ('video' for video clips)
+     * - icon: Emoji or symbol representing the clip
+     * - color: Card accent theme ('orange', 'purple', 'teal', 'blue', 'rose', 'amber', 'indigo')
      * - duration: Optional fallback duration text (e.g., '1.9s')
      */
     const SOUNDS = [
@@ -621,6 +645,14 @@
         icon: "☀️",
         color: "orange",
         duration: "1.9s"
+      },
+      {
+        id: "henry-open-it",
+        title: "Henry Open It",
+        file: "Henry Open It.m4a",
+        icon: "🎁",
+        color: "teal",
+        duration: "2.0s"
       },
       {
         id: "karaoke",
@@ -647,6 +679,22 @@
         duration: "2.6s"
       },
       {
+        id: "love-you-mommy",
+        title: "Love You Mommy",
+        file: "Love You Mommy.m4a",
+        icon: "🥰",
+        color: "rose",
+        duration: "2.3s"
+      },
+      {
+        id: "mamas-name",
+        title: "Mama's Name",
+        file: "Mama's Name.m4a",
+        icon: "👩",
+        color: "purple",
+        duration: "3.1s"
+      },
+      {
         id: "mummy-sleeping",
         title: "Mummy Sleeping",
         file: "Mummy Sleeping.m4a",
@@ -663,6 +711,22 @@
         duration: "1.5s"
       },
       {
+        id: "uh-oh",
+        title: "Uh Oh",
+        file: "Uh Oh.m4a",
+        icon: "😬",
+        color: "orange",
+        duration: "1.8s"
+      },
+      {
+        id: "watch-this",
+        title: "Watch This",
+        file: "Watch This.m4a",
+        icon: "👀",
+        color: "blue",
+        duration: "1.4s"
+      },
+      {
         id: "wolf-howl",
         title: "Wolf Howl",
         file: "Wolf Howl.m4a",
@@ -671,13 +735,31 @@
         duration: "4.4s"
       },
       {
-        id: "video-test",
-        title: "Video Test",
-        file: "Video Test.mp4",
+        id: "12-days-of-christmas",
+        title: "12 Days of Christmas",
+        file: "https://drive.google.com/file/d/1PcEVhSrUvVWhF588_1h6RlG0HVqYPGYb/view?usp=sharing",
         type: "video",
-        icon: "🎬",
-        color: "rose",
-        duration: "3.4s"
+        icon: "🎄",
+        color: "teal",
+        duration: "18.3s"
+      },
+      {
+        id: "keep-your-eye-on-the-ball",
+        title: "Keep your eye on the ball",
+        file: "https://drive.google.com/file/d/1CBMtk-mC4ofdclsge8_PKieNpx7gof1V/view?usp=sharing",
+        type: "video",
+        icon: "⚽",
+        color: "amber",
+        duration: "6.0s"
+      },
+      {
+        id: "silly-running",
+        title: "Silly Running",
+        file: "https://drive.google.com/file/d/1i7JX-tdw6F9JNEEmLyD3YEVotB7xfpbW/view?usp=sharing",
+        type: "video",
+        icon: "🏃",
+        color: "indigo",
+        duration: "9.4s"
       }
     ];
 
@@ -702,8 +784,42 @@
     const videoModalTitle = document.getElementById("video-modal-title");
     const videoModalClose = document.getElementById("video-modal-close");
     const playerVideo = document.getElementById("player-video");
+    const playerIframe = document.getElementById("player-iframe");
+    const videoLoading = document.getElementById("video-loading");
 
     let activeVideoSoundId = null;
+    let activeVideoItem = null;
+
+    /**
+     * Extract Google Drive file ID from a sharing/preview URL if applicable
+     */
+    function extractGoogleDriveFileId(url) {
+      if (!url) return null;
+      const match = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^#]*id=)([a-zA-Z0-9_-]+)/);
+      return match ? match[1] : null;
+    }
+
+    /**
+     * Resolve direct playback URL for local files, remote URLs, or Google Drive links
+     */
+    function resolveMediaUrl(item) {
+      const driveId = extractGoogleDriveFileId(item.file);
+      if (driveId) {
+        return `https://drive.google.com/uc?export=download&id=${driveId}`;
+      }
+      if (/^https?:\/\//i.test(item.file)) {
+        return item.file;
+      }
+      return encodeURI(item.file);
+    }
+
+    /**
+     * Get embed preview URL for Google Drive fallback playback
+     */
+    function getGoogleDrivePreviewUrl(item) {
+      const driveId = item ? extractGoogleDriveFileId(item.file) : null;
+      return driveId ? `https://drive.google.com/file/d/${driveId}/preview` : null;
+    }
 
     /**
      * Helper to detect if an item is a video clip
@@ -721,8 +837,8 @@
       if (isVideoItem(sound)) return null;
 
       if (!state.audioInstances.has(sound.id)) {
-        // Use encodeURI to safely handle filenames with spaces like "Henry Awake.m4a"
-        const audio = new Audio(encodeURI(sound.file));
+        // Use resolveMediaUrl to safely handle filenames with spaces/apostrophes or remote URLs
+        const audio = new Audio(resolveMediaUrl(sound));
         audio.preload = "metadata";
 
         // Listen for metadata to update duration if not already displayed
@@ -821,8 +937,16 @@
       stopAllSounds();
 
       activeVideoSoundId = sound.id;
+      activeVideoItem = sound;
       videoModalTitle.textContent = sound.title;
-      playerVideo.src = encodeURI(sound.file);
+
+      // Reset to native video player and show loading indicator
+      playerIframe.style.display = "none";
+      playerIframe.src = "";
+      playerVideo.style.display = "block";
+      videoLoading.style.display = "flex";
+
+      playerVideo.src = resolveMediaUrl(sound);
       playerVideo.loop = state.loopingSounds.has(sound.id);
       playerVideo.currentTime = 0;
 
@@ -852,8 +976,13 @@
         setCardPlayingState(activeVideoSoundId, false);
         activeVideoSoundId = null;
       }
+      activeVideoItem = null;
+      videoLoading.style.display = "none";
       playerVideo.pause();
-      playerVideo.currentTime = 0;
+      playerVideo.removeAttribute("src");
+      playerVideo.load();
+      playerIframe.style.display = "none";
+      playerIframe.src = "";
       videoModal.classList.remove("is-active");
       setTimeout(() => {
         if (!videoModal.classList.contains("is-active")) {
@@ -960,12 +1089,37 @@
       }
     });
 
-    playerVideo.addEventListener("error", (e) => {
-      console.error("Video error:", e);
+    playerVideo.addEventListener("canplay", () => {
+      videoLoading.style.display = "none";
+    });
+
+    playerVideo.addEventListener("playing", () => {
+      videoLoading.style.display = "none";
+    });
+
+    playerVideo.addEventListener("waiting", () => {
       if (activeVideoSoundId) {
-        const durEl = document.getElementById(`dur-${activeVideoSoundId}`);
-        if (durEl) durEl.textContent = "Error";
+        videoLoading.style.display = "flex";
       }
+    });
+
+    playerVideo.addEventListener("error", (e) => {
+      if (!activeVideoSoundId) return;
+      console.error("Video error:", e);
+      videoLoading.style.display = "none";
+
+      // Fall back to Google Drive embedded preview player if direct MP4 stream is blocked
+      const previewUrl = getGoogleDrivePreviewUrl(activeVideoItem);
+      if (previewUrl) {
+        playerVideo.style.display = "none";
+        playerIframe.src = previewUrl;
+        playerIframe.style.display = "block";
+        setCardPlayingState(activeVideoSoundId, true);
+        return;
+      }
+
+      const durEl = document.getElementById(`dur-${activeVideoSoundId}`);
+      if (durEl) durEl.textContent = "Error";
       closeVideoModal();
     });
 
