@@ -789,28 +789,39 @@
 
     let activeVideoSoundId = null;
     let activeVideoItem = null;
+    let videoCandidateIndex = 0;
 
     /**
      * Extract Google Drive file ID from a sharing/preview URL if applicable
      */
     function extractGoogleDriveFileId(url) {
       if (!url) return null;
-      const match = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?[^#]*id=)([a-zA-Z0-9_-]+)/);
+      const match = url.match(/drive\.(?:usercontent\.)?google\.com\/(?:file\/d\/|open\?id=|uc\?[^#]*id=|download\?[^#]*id=)([a-zA-Z0-9_-]+)/);
       return match ? match[1] : null;
     }
 
     /**
-     * Resolve direct playback URL for local files, remote URLs, or Google Drive links
+     * Return ordered candidate playback URLs for a clip
      */
-    function resolveMediaUrl(item) {
+    function getMediaCandidates(item) {
       const driveId = extractGoogleDriveFileId(item.file);
       if (driveId) {
-        return `https://drive.google.com/uc?export=download&id=${driveId}`;
+        return [
+          `https://drive.usercontent.google.com/download?id=${driveId}&export=view`,
+          `https://drive.google.com/uc?export=view&id=${driveId}`
+        ];
       }
       if (/^https?:\/\//i.test(item.file)) {
-        return item.file;
+        return [item.file];
       }
-      return encodeURI(item.file);
+      return [encodeURI(item.file)];
+    }
+
+    /**
+     * Resolve primary playback URL for local files, remote URLs, or Google Drive links
+     */
+    function resolveMediaUrl(item) {
+      return getMediaCandidates(item)[0];
     }
 
     /**
@@ -938,6 +949,7 @@
 
       activeVideoSoundId = sound.id;
       activeVideoItem = sound;
+      videoCandidateIndex = 0;
       videoModalTitle.textContent = sound.title;
 
       // Reset to native video player and show loading indicator
@@ -948,7 +960,6 @@
 
       playerVideo.src = resolveMediaUrl(sound);
       playerVideo.loop = state.loopingSounds.has(sound.id);
-      playerVideo.currentTime = 0;
 
       videoModal.style.display = "flex";
       requestAnimationFrame(() => {
@@ -963,6 +974,7 @@
           })
           .catch((err) => {
             console.warn("Video playback prevented or interrupted:", err);
+            videoLoading.style.display = "none";
             setCardPlayingState(sound.id, false);
           });
       }
@@ -1089,11 +1101,19 @@
       }
     });
 
+    playerVideo.addEventListener("loadeddata", () => {
+      videoLoading.style.display = "none";
+    });
+
     playerVideo.addEventListener("canplay", () => {
       videoLoading.style.display = "none";
     });
 
     playerVideo.addEventListener("playing", () => {
+      videoLoading.style.display = "none";
+    });
+
+    playerVideo.addEventListener("pause", () => {
       videoLoading.style.display = "none";
     });
 
@@ -1104,8 +1124,17 @@
     });
 
     playerVideo.addEventListener("error", (e) => {
-      if (!activeVideoSoundId) return;
-      console.error("Video error:", e);
+      if (!activeVideoSoundId || !activeVideoItem) return;
+      console.warn("Video stream error, trying fallback:", e);
+
+      const candidates = getMediaCandidates(activeVideoItem);
+      if (videoCandidateIndex + 1 < candidates.length) {
+        videoCandidateIndex += 1;
+        playerVideo.src = candidates[videoCandidateIndex];
+        playerVideo.play().catch(() => {});
+        return;
+      }
+
       videoLoading.style.display = "none";
 
       // Fall back to Google Drive embedded preview player if direct MP4 stream is blocked
